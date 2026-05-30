@@ -1,0 +1,793 @@
+/**
+ * CrisisIQ Prisma Schema
+ * 
+ * This is the primary PostgreSQL schema for CrisisIQ, using Prisma ORM
+ * for type-safe database access. The schema defines all core entities
+ * including users, organizations, crisis events, AI analyses, alerts, and notifications.
+ * 
+ * @module database/prisma
+ * @version 1.0.0
+ */
+
+// ============================================================================
+// Database Provider and Extensions
+// ============================================================================
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+  
+  // Enable pgvector extension for embedding storage
+  extensions = [pgvector]
+}
+
+// ============================================================================
+// Generator Configuration
+// ============================================================================
+
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["fullTextSearch", "fullTextIndex"]
+  
+  // Custom output directory for generated client
+  output         = "../node_modules/.prisma/client"
+}
+
+// ============================================================================
+// Enums
+// ============================================================================
+
+/**
+ * User types defining the role and access level of users
+ */
+enum UserType {
+  CITIZEN
+  BUSINESS
+  GOVERNMENT
+  HOSPITAL
+  LOGISTICS
+  INSURANCE
+  RESEARCHER
+  ADMIN
+}
+
+/**
+ * Subscription tiers determining API quotas
+ */
+enum SubscriptionTier {
+  FREE
+  PROFESSIONAL
+  ENTERPRISE
+}
+
+/**
+ * Organization types
+ */
+enum OrganizationType {
+  GOVERNMENT_AGENCY
+  PRIVATE_ENTERPRISE
+  HOSPITAL_NETWORK
+  LOGISTICS_COMPANY
+  INSURANCE_COMPANY
+  NGO
+  RESEARCH_INSTITUTION
+}
+
+/**
+ * Crisis event types supported by CrisisIQ
+ */
+enum CrisisEventType {
+  CYCLONE
+  EARTHQUAKE
+  FLOOD
+  PANDEMIC
+  WAR_CONFLICT
+  CYBER_ATTACK
+  SUPPLY_CHAIN_DISRUPTION
+  ECONOMIC_SHOCK
+  POLITICAL_INSTABILITY
+  INFRASTRUCTURE_FAILURE
+  WILDFIRE
+  TSUNAMI
+}
+
+/**
+ * Crisis severity levels
+ */
+enum SeverityLevel {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+/**
+ * Crisis event lifecycle status
+ */
+enum CrisisStatus {
+  MONITORING
+  ACTIVE
+  ESCALATING
+  DE_ESCALATING
+  RESOLVED
+}
+
+/**
+ * Notification delivery channels
+ */
+enum NotificationChannel {
+  EMAIL
+  SMS
+  PUSH
+  WHATSAPP
+  TELEGRAM
+  VOICE
+}
+
+/**
+ * Notification delivery status
+ */
+enum NotificationStatus {
+  PENDING
+  SENT
+  DELIVERED
+  FAILED
+}
+
+/**
+ * Agent execution status
+ */
+enum AgentStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  FAILED
+  SKIPPED
+}
+
+/**
+ * AI analysis query intent classification
+ */
+enum QueryIntent {
+  IMMEDIATE_SITUATION_ANALYSIS
+  RISK_ASSESSMENT
+  IMPACT_ESTIMATION
+  ACTION_RECOMMENDATION
+  HISTORICAL_ANALYSIS
+  PREDICTIVE_FORECAST
+  MONITORING_SETUP
+}
+
+/**
+ * Document source types
+ */
+enum DocumentSourceType {
+  PDF
+  NEWS_ARTICLE
+  GOVERNMENT_DOCUMENT
+  RESEARCH_PAPER
+  POLICY_DOCUMENT
+  HISTORICAL_REPORT
+}
+
+/**
+ * Model types for predictions
+ */
+enum ModelType {
+  LIGHTGBM
+  XGBOOST
+  TFT
+  LSTM
+  GNN
+  SEIR
+}
+
+// ============================================================================
+// User and Organization Models
+// ============================================================================
+
+/**
+ * Organization entity
+ * Represents organizations that users can belong to
+ */
+model Organization {
+  // Primary key
+  id        String   @id @default(uuid())
+  
+  // Basic info
+  name      String   @db.VarChar(255)
+  slug      String   @unique @db.VarChar(255)
+  orgType   OrganizationType
+  
+  // Location
+  countryCode String @db.Char(2)
+  
+  // Subscription
+  subscriptionPlan  String              @db.VarChar(100)
+  maxUsers          Int                  @default(5)
+  maxMonthlyAiQueries Int                @default(1000)
+  
+  // Programmatic access
+  apiKeyHash        String?             @db.VarChar(512)
+  
+  // Metadata
+  metadata          Json?
+  
+  // Timestamps
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+  
+  // Relationships
+  users             User[]
+  
+  // Indexes
+  @@index([countryCode])
+  @@index([orgType])
+}
+
+/**
+ * User entity
+ * Core user account with authentication and profile information
+ */
+model User {
+  // Primary key
+  id        String   @id @default(uuid())
+  
+  // Authentication
+  email     String   @unique @db.VarChar(255)
+  hashedPassword String? @db.VarChar(512)
+  
+  // Profile
+  displayName String  @db.VarChar(255)
+  userType  UserType
+  
+  // Organization membership
+  organizationId String?
+  organization   Organization? @relation(fields: [organizationId], references: [id])
+  
+  // Subscription tier
+  tier   SubscriptionTier @default(FREE)
+  
+  // Email verification
+  isEmailVerified Boolean @default(false)
+  
+  // MFA (Multi-Factor Authentication)
+  isMfaEnabled   Boolean @default(false)
+  mfaSecret      String? @db.VarChar(512)
+  
+  // Authentication tracking
+  lastLoginAt    DateTime?
+  
+  // Soft delete
+  deletedAt       DateTime?
+  
+  // Timestamps
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  
+  // Relationships
+  analyses        AIAnalysis[]
+  alertSubscriptions AlertSubscription[]
+  notifications   Notification[]
+  sessions        Session[]
+  refreshTokens   RefreshToken[]
+  aiAnalysisRequests AIAnalysisRequest[]
+  uploadedDocuments RAGDocument[]
+  
+  // Indexes
+  @@index([email])
+  @@index([userType])
+  @@index([organizationId])
+  @@index([deletedAt])
+}
+
+/**
+ * Refresh token for JWT renewal
+ */
+model RefreshToken {
+  id        String   @id @default(uuid())
+  
+  // Token hash for security
+  hash      String   @unique @db.VarChar(512)
+  
+  // Associated user
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  // Expiration
+  expiresAt DateTime
+  
+  // Usage tracking
+  isRevoked Boolean @default(false)
+  revokedAt DateTime?
+  
+  // Metadata
+  userAgent String?
+  ipAddress String?
+  
+  createdAt DateTime @default(now())
+  
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+/**
+ * User session
+ */
+model Session {
+  id        String   @id @default(uuid())
+  
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  // Session data
+  data      Json?
+  
+  expiresAt DateTime
+  
+  createdAt DateTime @default(now())
+  
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+// ============================================================================
+// Crisis Event Models
+// ============================================================================
+
+/**
+ * Crisis event entity
+ * Represents any crisis event that CrisisIQ monitors and analyzes
+ */
+model CrisisEvent {
+  // Primary key
+  id        String   @id @default(uuid())
+  
+  // Classification
+  eventType    CrisisEventType
+  title        String   @db.VarChar(500)
+  description  String   @db.Text
+  
+  // Status
+  severity     SeverityLevel
+  status       CrisisStatus @default(MONITORING)
+  
+  // Location (PostgreSQL uses separate columns for PostGIS)
+  latitude     Float?
+  longitude    Float?
+  geoRadiusKm  Float?
+  
+  // Impact scope
+  affectedCountries String[] @default([])
+  affectedRegions   String[] @default([])
+  
+  // Timeline
+  startedAt       DateTime
+  estimatedEndAt  DateTime?
+  
+  // AI metadata
+  confidenceScore Decimal  @db.Decimal(5, 4)
+  sourceUrls      String[] @default([])
+  aiAnalysisId    String?
+  aiAnalysis      AIAnalysis? @relation(fields: [aiAnalysisId], references: [id])
+  createdByAgent  String? @db.VarChar(100)
+  
+  // Timestamps
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  // Relationships
+  updates       CrisisEventUpdate[]
+  analyses      AIAnalysis[]
+  alertSubscriptions AlertSubscriptionCrisisEvent[]
+  predictionJobs PredictionJob[]
+  
+  // Indexes for common query patterns
+  @@index([eventType])
+  @@index([severity])
+  @@index([status])
+  @@index([startedAt])
+  @@index([affectedCountries])
+  @@index([(eventType, severity, status)])
+  @@index([createdAt(sort: Desc)])
+}
+
+/**
+ * Crisis event timeline update
+ * Tracks status changes and significant events
+ */
+model CrisisEventUpdate {
+  id          String   @id @default(uuid())
+  
+  eventId     String
+  event       CrisisEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  
+  updateType String   @db.VarChar(50)
+  description String   @db.Text
+  
+  createdAt   DateTime @default(now())
+  
+  @@index([eventId])
+}
+
+// ============================================================================
+// AI Analysis Models
+// ============================================================================
+
+/**
+ * AI analysis entity
+ * Stores complete analysis results from the multi-agent system
+ */
+model AIAnalysis {
+  // Primary key
+  id        String   @id @default(uuid())
+  
+  // Context
+  crisisEventId String?
+  crisisEvent    CrisisEvent? @relation(fields: [crisisEventId], references: [id], onDelete: SetNull)
+  
+  queryText  String   @db.Text
+  sessionId  String
+  userId     String
+  user       User     @relation(fields: [userId], references: [id])
+  
+  // Agent metadata
+  agentTraceId String
+  
+  // Analysis outputs
+  situationSummary String   @db.Text
+  riskAssessment   Json     // Risk scores by domain
+  impactEstimations Json    // Estimated impacts by sector
+  recommendedActions Json   // Role-specific actions
+  
+  // Quality metrics
+  confidenceScore  Decimal  @db.Decimal(5, 4)
+  evidenceSources  Json     // Cited documents and sources
+  
+  // Reasoning trace (chain-of-thought)
+  reasoningTrace   String?  @db.Text
+  
+  // Model and cost tracking
+  modelUsed        String   @db.VarChar(100)
+  promptTokens     Int
+  completionTokens Int
+  totalCostUsd    Decimal  @db.Decimal(10, 6)
+  latencyMs       Int
+  
+  // Timestamps
+  createdAt DateTime @default(now())
+  
+  // Relationships
+  feedback   AnalysisFeedback?
+  
+  // Indexes
+  @@index([userId])
+  @@index([sessionId])
+  @@index([crisisEventId])
+  @@index([createdAt(sort: Desc)])
+  @@index([modelUsed])
+}
+
+/**
+ * Analysis feedback for RLHF
+ */
+model AnalysisFeedback {
+  id          String   @id @default(uuid())
+  
+  analysisId  String   @unique
+  analysis    AIAnalysis @relation(fields: [analysisId], references: [id], onDelete: Cascade)
+  
+  rating      Int
+  comment     String?  @db.Text
+  
+  createdAt   DateTime @default(now())
+  
+  @@index([analysisId])
+}
+
+/**
+ * Agent execution log entry
+ * Tracks each agent's execution within a multi-agent analysis
+ */
+model AgentExecutionLog {
+  // Primary key
+  id        String   @id @default(uuid())
+  
+  // Execution context
+  traceId        String @db.VarChar(100)
+  agentName      String @db.VarChar(100)
+  agentType      String @db.VarChar(100)
+  parentAgentId  String?
+  
+  // I/O
+  input    Json
+  output  Json?
+  
+  // Tool usage
+  toolCalls Json @default("[]")
+  
+  // Status
+  status        AgentStatus @default(PENDING)
+  errorMessage  String? @db.Text
+  
+  // Timing
+  startedAt   DateTime
+  completedAt DateTime?
+  durationMs  Int?
+  
+  // Resource tracking
+  modelUsed    String? @db.VarChar(100)
+  tokensUsed   Int?
+  costUsd      Decimal? @db.Decimal(10, 6)
+  
+  // Timestamps
+  createdAt DateTime @default(now())
+  
+  @@index([traceId])
+  @@index([agentName])
+  @@index([status])
+}
+
+/**
+ * AI analysis request tracking
+ */
+model AIAnalysisRequest {
+  id        String   @id @default(uuid())
+  
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+  
+  traceId   String
+  queryText String   @db.Text
+  context   Json?
+  
+  status    String   @db.VarChar(50) @default("pending")
+  
+  requestedAt DateTime @default(now())
+  completedAt  DateTime?
+  
+  @@index([userId])
+  @@index([traceId])
+  @@index([status])
+}
+
+// ============================================================================
+// Alert Models
+// ============================================================================
+
+/**
+ * Alert subscription entity
+ * Represents a user's alert preferences
+ */
+model AlertSubscription {
+  // Primary key
+  id          String   @id @default(uuid())
+  
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  // Filter criteria
+  eventTypes          CrisisEventType[]
+  severityThreshold   SeverityLevel @default(HIGH)
+  countries           String[] @default([])
+  keywords            String[] @default([])
+  
+  // Notification preferences
+  notificationChannels NotificationChannel[]
+  isActive            Boolean @default(true)
+  
+  // Timestamps
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  // Relationships
+  crisisEvents AlertSubscriptionCrisisEvent[]
+  notifications Notification[]
+  
+  @@index([userId])
+  @@index([isActive])
+}
+
+/**
+ * Junction table linking alert subscriptions to crisis events
+ */
+model AlertSubscriptionCrisisEvent {
+  subscriptionId String
+  subscription    AlertSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  
+  crisisEventId   String
+  crisisEvent    CrisisEvent @relation(fields: [crisisEventId], references: [id], onDelete: Cascade)
+  
+  createdAt       DateTime @default(now())
+  
+  @@id([subscriptionId, crisisEventId])
+  @@index([crisisEventId])
+}
+
+/**
+ * Notification entity
+ * Tracks individual notification delivery attempts
+ */
+model Notification {
+  // Primary key
+  id          String   @id @default(uuid())
+  
+  // Delivery info
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  alertId     String?
+  subscription AlertSubscription? @relation(fields: [alertId], references: [id], onDelete: SetNull)
+  
+  channel        NotificationChannel
+  status         NotificationStatus @default(PENDING)
+  
+  // Content
+  subject         String?   @db.VarChar(500)
+  body            String     @db.Text
+  
+  // Delivery tracking
+  sentAt          DateTime?
+  deliveredAt     DateTime?
+  failedReason   String?    @db.Text
+  
+  // Timestamps
+  createdAt DateTime @default(now())
+  
+  // Indexes
+  @@index([userId])
+  @@index([status])
+  @@index([createdAt])
+}
+
+// ============================================================================
+// RAG Document Models
+// ============================================================================
+
+/**
+ * RAG document entity
+ * Represents documents indexed for semantic search
+ */
+model RAGDocument {
+  // Primary key
+  id        String   @id @default(uuid())
+  
+  // Metadata
+  title       String  @db.VarChar(500)
+  sourceUrl   String? @db.Text
+  sourceType  DocumentSourceType
+  contentHash String @unique @db.VarChar(64)
+  
+  // Language
+  language  String  @default("en") @db.Char(2)
+  
+  // Uploader
+  uploadedById String?
+  uploadedBy   User?  @relation(fields: [uploadedById], references: [id])
+  
+  // Indexing status
+  chunkCount     Int @default(0)
+  embeddingModel String @db.VarChar(100)
+  indexedAt      DateTime?
+  
+  // Timestamps
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  // Metadata
+  metadata  Json?
+  
+  // Relationships
+  chunks    RAGChunk[]
+  
+  @@index([sourceType])
+  @@index([language])
+  @@index([contentHash])
+}
+
+/**
+ * RAG chunk entity
+ * Individual text chunks with vector embeddings
+ */
+model RAGChunk {
+  // Primary key
+  id        String   @id @default(uuid())
+  
+  // Document relationship
+  documentId String
+  document   RAGDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  
+  // Content
+  chunkIndex   Int
+  content      String @db.Text
+  tokenCount   Int
+  
+  // Vector embedding (pgvector)
+  embedding  Unsupported("vector(1536)")?
+  
+  // Timestamps
+  createdAt DateTime @default(now())
+  
+  @@index([documentId])
+  @@index([chunkIndex])
+}
+
+// ============================================================================
+// Prediction Models
+// ============================================================================
+
+/**
+ * Prediction job entity
+ * Stores ML prediction results
+ */
+model PredictionJob {
+  // Primary key
+  id        String   @id @default(uuid())
+  
+  // Context
+  crisisEventId String?
+  crisisEvent    CrisisEvent? @relation(fields: [crisisEventId], references: [id], onDelete: SetNull)
+  
+  modelType         ModelType
+  predictionHorizon Int
+  
+  // Data
+  inputFeatures      Json
+  predictions        Json
+  confidenceIntervals Json
+  
+  // Model metadata
+  modelVersion   String @db.VarChar(50)
+  executedAt     DateTime
+  validUntil     DateTime
+  
+  // Feedback
+  accuracyFeedback Json?
+  
+  // Timestamps
+  createdAt DateTime @default(now())
+  
+  @@index([crisisEventId])
+  @@index([modelType])
+  @@index([validUntil])
+}
+
+// ============================================================================
+// API Usage Tracking
+// ============================================================================
+
+/**
+ * API usage log
+ * Tracks all API calls for analytics and billing
+ */
+model APIUsageLog {
+  // Primary key
+  id        String   @id @default(uuid())
+  
+  // User context
+  userId         String?
+  organizationId String?
+  
+  // Request info
+  endpoint   String @db.VarChar(255)
+  method     String @db.VarChar(10)
+  statusCode Int
+  
+  // Performance
+  requestDurationMs Int
+  
+  // Cost tracking (for AI calls)
+  tokensUsed Int?
+  costUsd   Decimal? @db.Decimal(10, 6)
+  
+  // Client info
+  ipAddress  String
+  userAgent  String?
+  
+  createdAt DateTime @default(now())
+  
+  @@index([userId])
+  @@index([endpoint])
+  @@index([createdAt])
+  @@index([statusCode])
+}

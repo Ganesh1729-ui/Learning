@@ -1,0 +1,28 @@
+{
+  "name": "@crisisiq/ai-orchestration-service",
+  "version": "1.0.0",
+  "description": "CrisisIQ AI Orchestration Service - Multi-agent orchestration",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc",
+    "dev": "ts-node-dev --respawn --transpile-only src/index.ts",
+    "start": "node dist/index.js",
+    "test": "jest"
+  },
+  "dependencies": {
+    "@crisisiq/shared-types": "*",
+    "@crisisiq/shared-utils": "*",
+    "fastify": "^4.25.2",
+    "pino": "^8.17.2",
+    "ioredis": "^5.3.2",
+    "bullmq": "^5.1.0",
+    "openai": "^4.20.1",
+    "@anthropic-ai/sdk": "^0.17.0",
+    "@google/generative-ai": "^0.2.1"
+  },
+  "devDependencies": {
+    "@types/node": "^20.10.0",
+    "typescript": "^5.3.3",
+    "ts-node-dev": "^2.0.0"
+  }
+}
